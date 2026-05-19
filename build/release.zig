@@ -1,21 +1,13 @@
 const std = @import("std");
 
-pub const ReleaseTarget = struct {
-    query: std.Target.Query,
-    name: []const u8,
-};
+pub const ReleaseTarget = @import("ReleaseTarget.zig");
 
 pub const targets = [_]ReleaseTarget{
     .{ .query = .{ .cpu_arch = .x86_64, .os_tag = .linux }, .name = "x86_64-linux" },
-    .{ .query = .{ .cpu_arch = .aarch64, .os_tag = .linux }, .name = "aarch64-linux" },
-    .{ .query = .{ .cpu_arch = .x86_64, .os_tag = .macos }, .name = "x86_64-macos" },
-    .{ .query = .{ .cpu_arch = .aarch64, .os_tag = .macos }, .name = "aarch64-macos" },
     .{ .query = .{ .cpu_arch = .x86_64, .os_tag = .windows }, .name = "x86_64-windows" },
-    .{ .query = .{ .cpu_arch = .aarch64, .os_tag = .windows }, .name = "aarch64-windows" },
 };
 
-/// fangz_build is anytype because it comes from a named dep import
-/// that only resolves in the root build.zig — we accept it as a value.
+/// fangz_build is anytype because it comes from a named dep import that only resolves in the root build.zig — we accept it as a value.
 pub fn addReleaseStep(
     b: *std.Build,
     mod_name: []const u8,
@@ -85,7 +77,6 @@ pub fn addReleaseStep(
             break :blk cmd;
         };
 
-        // ── Cleanup: remove the per-target dir after archiving ────────────────
         const target_dir = b.pathJoin(&.{ b.install_prefix, "release", platform.name });
         const remove_dir = b.addRemoveDirTree(.{ .cwd_relative = target_dir }); // ← no b.path()
         remove_dir.step.dependOn(&compress.step);

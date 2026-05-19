@@ -2,7 +2,7 @@
     .name = .zigit,
     .version = "0.0.0",
     .fingerprint = 0x9da10f94b78e7dee,
-    .minimum_zig_version = "0.15.2",
+    .minimum_zig_version = "0.16.0",
     .dependencies = .{
         .sqlite = .{
             .path = "modules/sqlite",
@@ -21,9 +21,9 @@
         },
     },
     .paths = .{
-        "release.build.zig",
         "build.zig",
         "build.zig.zon",
+        "build",
         "src",
         "LICENSE.txt",
         "README.md",

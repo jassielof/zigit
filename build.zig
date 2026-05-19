@@ -1,6 +1,6 @@
 const std = @import("std");
 const fangz_build = @import("fangz");
-const release_build = @import("release.build.zig");
+const release_build = @import("build/release.zig");
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
