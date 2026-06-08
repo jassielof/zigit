@@ -7,10 +7,15 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const vereda = @import("vereda");
 const Allocator = std.mem.Allocator;
 
+fn environ() std.process.Environ {
+    return .{ .block = if (builtin.os.tag == .windows) .global else .empty };
+}
+
 fn getEnv(allocator: Allocator, key: []const u8) ?[]const u8 {
-    return std.process.getEnvVarOwned(allocator, key) catch null;
+    return std.process.Environ.getAlloc(environ(), allocator, key) catch null;
 }
 
 /// Data directory: where zigit.db lives.
@@ -117,7 +122,7 @@ pub fn binDir(allocator: Allocator) ![]const u8 {
 pub fn dbPath(allocator: Allocator) ![:0]u8 {
     const dir = try dataDir(allocator);
     defer allocator.free(dir);
-    try std.fs.cwd().makePath(dir);
+    try vereda.fs.mkdirAll(dir);
     const path = try std.fs.path.join(allocator, &.{ dir, "zigit.db" });
     defer allocator.free(path);
     return allocator.dupeZ(u8, path);
@@ -138,6 +143,6 @@ pub fn ensureDirs(allocator: Allocator) !void {
     inline for (.{ dataDir, reposDir, buildCacheDir, binDir }) |fn_ptr| {
         const dir = try fn_ptr(allocator);
         defer allocator.free(dir);
-        try std.fs.cwd().makePath(dir);
+        try vereda.fs.mkdirAll(dir);
     }
 }

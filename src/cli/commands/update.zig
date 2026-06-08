@@ -15,6 +15,10 @@ const builder = zigit.builder;
 const database = zigit.database;
 const fugaz = @import("fugaz");
 
+fn io() std.Io {
+    return std.Io.Threaded.global_single_threaded.io();
+}
+
 pub fn setup(parent: *Command) !void {
     const cmd = try parent.addSubcommand(.{
         .name = "update",
@@ -162,12 +166,12 @@ fn updateOne(
     if (!force and std.mem.eql(u8, new_commit, pkg.commit)) {
         if (check_only) {
             var buf: [256]u8 = undefined;
-            var w = std.fs.File.stdout().writer(&buf);
+            var w = std.Io.File.stdout().writer(io(), &buf);
             try w.interface.print("{s}: up to date\n", .{pkg.alias});
             try w.interface.flush();
         } else {
             var buf: [256]u8 = undefined;
-            var w = std.fs.File.stdout().writer(&buf);
+            var w = std.Io.File.stdout().writer(io(), &buf);
             try w.interface.print("{s}: already up to date ({s})\n", .{ pkg.alias, new_commit[0..@min(8, new_commit.len)] });
             try w.interface.flush();
         }
@@ -176,7 +180,7 @@ fn updateOne(
 
     if (check_only) {
         var buf: [256]u8 = undefined;
-        var w = std.fs.File.stdout().writer(&buf);
+        var w = std.Io.File.stdout().writer(io(), &buf);
         try w.interface.print("{s}: outdated ({s} -> {s})\n", .{
             pkg.alias,
             pkg.commit[0..@min(8, pkg.commit.len)],
@@ -188,7 +192,7 @@ fn updateOne(
 
     {
         var buf: [256]u8 = undefined;
-        var w = std.fs.File.stdout().writer(&buf);
+        var w = std.Io.File.stdout().writer(io(), &buf);
         try w.interface.print("Updating '{s}' {s} -> {s}...\n", .{
             pkg.alias,
             pkg.commit[0..@min(8, pkg.commit.len)],
@@ -198,11 +202,11 @@ fn updateOne(
     }
 
     // Checkout worktree
-    var tmp = try fugaz.tempDir(allocator);
-    defer tmp.deinit();
+    var tmp = try fugaz.tempDir(io(), allocator);
+    defer tmp.deinit(io());
     const worktree_path = try allocator.dupe(u8, tmp.path());
     defer allocator.free(worktree_path);
-    tmp.close() catch {};
+    tmp.close(io()) catch {};
 
     try git.worktreeAdd(allocator, bare_path, worktree_path, new_commit);
     defer git.worktreeRemove(allocator, bare_path, worktree_path);
@@ -250,7 +254,7 @@ fn updateOne(
     }, optimize_str, true, null);
 
     var buf: [256]u8 = undefined;
-    var w = std.fs.File.stdout().writer(&buf);
+    var w = std.Io.File.stdout().writer(io(), &buf);
     try w.interface.print("Updated '{s}' to {s}\n", .{ pkg.alias, new_commit[0..@min(8, new_commit.len)] });
     try w.interface.flush();
 }
@@ -280,12 +284,12 @@ fn updateFromLocalPath(
     if (!force and std.mem.eql(u8, new_commit, pkg.commit)) {
         if (check_only) {
             var buf: [256]u8 = undefined;
-            var w = std.fs.File.stdout().writer(&buf);
+            var w = std.Io.File.stdout().writer(io(), &buf);
             try w.interface.print("{s}: up to date\n", .{pkg.alias});
             try w.interface.flush();
         } else {
             var buf: [256]u8 = undefined;
-            var w = std.fs.File.stdout().writer(&buf);
+            var w = std.Io.File.stdout().writer(io(), &buf);
             try w.interface.print("{s}: already up to date ({s})\n", .{ pkg.alias, new_commit[0..@min(8, new_commit.len)] });
             try w.interface.flush();
         }
@@ -294,7 +298,7 @@ fn updateFromLocalPath(
 
     if (check_only) {
         var buf: [256]u8 = undefined;
-        var w = std.fs.File.stdout().writer(&buf);
+        var w = std.Io.File.stdout().writer(io(), &buf);
         try w.interface.print("{s}: outdated ({s} -> {s})\n", .{
             pkg.alias,
             pkg.commit[0..@min(8, pkg.commit.len)],
@@ -306,7 +310,7 @@ fn updateFromLocalPath(
 
     {
         var buf: [256]u8 = undefined;
-        var w = std.fs.File.stdout().writer(&buf);
+        var w = std.Io.File.stdout().writer(io(), &buf);
         try w.interface.print("Updating '{s}' {s} -> {s}...\n", .{
             pkg.alias,
             pkg.commit[0..@min(8, pkg.commit.len)],
@@ -358,14 +362,14 @@ fn updateFromLocalPath(
     }, optimize_str, true, null);
 
     var buf: [256]u8 = undefined;
-    var w = std.fs.File.stdout().writer(&buf);
+    var w = std.Io.File.stdout().writer(io(), &buf);
     try w.interface.print("Updated '{s}' to {s}\n", .{ pkg.alias, new_commit[0..@min(8, new_commit.len)] });
     try w.interface.flush();
 }
 
 fn printErr(msg: []const u8) !void {
     var buf: [512]u8 = undefined;
-    var w = std.fs.File.stderr().writer(&buf);
+    var w = std.Io.File.stderr().writer(io(), &buf);
     try w.interface.print("error: {s}\n", .{msg});
     try w.interface.flush();
 }

@@ -5,6 +5,7 @@
 
 const std = @import("std");
 const sqlite = @import("sqlite");
+const io_util = @import("io_util.zig");
 const Allocator = std.mem.Allocator;
 
 pub const SCHEMA_VERSION: i64 = 1;
@@ -247,7 +248,7 @@ pub const Db = struct {
 /// Return the current UTC time as an ISO-8601 string (YYYY-MM-DDTHH:MM:SSZ).
 /// Caller owns the returned slice.
 pub fn isoNow(allocator: Allocator) ![]u8 {
-    const ts: u64 = @intCast(std.time.timestamp());
+    const ts: u64 = @intCast(std.Io.Clock.awake.now(io_util.defaultIo()).toSeconds());
     const epoch = std.time.epoch.EpochSeconds{ .secs = ts };
     const yd = epoch.getEpochDay();
     const ds = epoch.getDaySeconds();

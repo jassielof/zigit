@@ -108,7 +108,7 @@ fn run(ctx: *ParseContext) anyerror!void {
                 std.process.exit(1);
             }
 
-            const trimmed = std.mem.trimRight(u8, abs_path, "/\\");
+            const trimmed = std.mem.trimEnd(u8, abs_path, "/\\");
             const repo_name = std.fs.path.basename(trimmed);
             const alias = alias_flag orelse repo_name;
 
@@ -124,7 +124,7 @@ fn run(ctx: *ParseContext) anyerror!void {
 
             {
                 var buf: [256]u8 = undefined;
-                var w = std.fs.File.stdout().writer(&buf);
+                var w = std.Io.File.stdout().writer(ctx.io, &buf);
                 try w.interface.print("Building {s} @ {s}...\n", .{ alias, commit[0..@min(8, commit.len)] });
                 try w.interface.flush();
             }
@@ -177,7 +177,7 @@ fn run(ctx: *ParseContext) anyerror!void {
             });
 
             var buf: [512]u8 = undefined;
-            var w = std.fs.File.stdout().writer(&buf);
+            var w = std.Io.File.stdout().writer(ctx.io, &buf);
             try w.interface.print("Installed '{s}' -> {s}\n", .{ alias, binary_path });
             try w.interface.flush();
             return;
@@ -256,17 +256,17 @@ fn run(ctx: *ParseContext) anyerror!void {
 
             {
                 var buf: [256]u8 = undefined;
-                var w = std.fs.File.stdout().writer(&buf);
+                var w = std.Io.File.stdout().writer(ctx.io, &buf);
                 try w.interface.print("Building {s}...\n", .{alias});
                 try w.interface.flush();
             }
 
-            var tmp = try fugaz.tempDir(allocator);
-            defer tmp.deinit();
+            var tmp = try fugaz.tempDir(std.Io.Threaded.global_single_threaded.io(), allocator);
+            defer tmp.deinit(std.Io.Threaded.global_single_threaded.io());
             const worktree_path = try allocator.dupe(u8, tmp.path());
             defer allocator.free(worktree_path);
 
-            tmp.close() catch {};
+            tmp.close(std.Io.Threaded.global_single_threaded.io()) catch {};
 
             git.worktreeAdd(allocator, bare_path, worktree_path, commit) catch |err| {
                 const msg = try std.fmt.allocPrint(allocator, "git worktree add failed: {}", .{err});
@@ -335,7 +335,7 @@ fn run(ctx: *ParseContext) anyerror!void {
             });
 
             var buf: [512]u8 = undefined;
-            var w = std.fs.File.stdout().writer(&buf);
+            var w = std.Io.File.stdout().writer(ctx.io, &buf);
             try w.interface.print("Installed '{s}' -> {s}\n", .{ alias, binary_path });
             try w.interface.flush();
         },
@@ -343,8 +343,9 @@ fn run(ctx: *ParseContext) anyerror!void {
 }
 
 fn printErr(msg: []const u8) !void {
+    const io = std.Io.Threaded.global_single_threaded.io();
     var buf: [512]u8 = undefined;
-    var w = std.fs.File.stderr().writer(&buf);
+    var w = std.Io.File.stderr().writer(io, &buf);
     try w.interface.print("error: {s}\n", .{msg});
     try w.interface.flush();
 }

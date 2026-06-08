@@ -2,13 +2,8 @@ const std = @import("std");
 const fangz = @import("fangz");
 const commands = @import("commands/commands.zig");
 
-var gpa = std.heap.GeneralPurposeAllocator(.{}){};
-
-pub fn main() anyerror!void {
-    defer _ = gpa.deinit();
-    const allocator = gpa.allocator();
-
-    var app = try fangz.App.init(allocator, .{
+pub fn main(init: std.process.Init) anyerror!void {
+    var app = try fangz.App.init(init.gpa, init.io, .{
         .description = "Zig CLI tool manager — install, build, and update tools from Git repositories",
     });
     defer app.deinit();
@@ -18,5 +13,5 @@ pub fn main() anyerror!void {
 
     try commands.setup(root);
 
-    try app.executeProcess();
+    try app.executeProcess(init.minimal.args);
 }

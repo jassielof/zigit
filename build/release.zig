@@ -50,11 +50,12 @@ pub fn addReleaseStep(
                     .{ .name = "fangz", .module = rel_fangz_mod },
                     .{ .name = "carnaval", .module = rel_carnaval_dep.module("carnaval") },
                     .{ .name = "fugaz", .module = rel_fugaz_dep.module("fugaz") },
+                    .{ .name = "vereda", .module = rel_vereda_dep.module("vereda") },
                 },
             }),
         });
 
-        fangz_build.injectMeta(b, rel_exe, rel_fangz_mod);
+        fangz_build.injectMetadata(b, rel_exe, rel_fangz_mod);
 
         const install = b.addInstallArtifact(rel_exe, .{
             .dest_dir = .{ .override = .{ .custom = b.fmt("release/{s}", .{platform.name}) } },
@@ -78,7 +79,13 @@ pub fn addReleaseStep(
         };
 
         const target_dir = b.pathJoin(&.{ b.install_prefix, "release", platform.name });
-        const remove_dir = b.addRemoveDirTree(.{ .cwd_relative = target_dir }); // ← no b.path()
+        const remove_dir = if (is_windows) blk: {
+            const cmd = b.addSystemCommand(&.{ "cmd", "/c", "rmdir", "/s", "/q", target_dir });
+            break :blk cmd;
+        } else blk: {
+            const cmd = b.addSystemCommand(&.{ "rm", "-rf", target_dir });
+            break :blk cmd;
+        };
         remove_dir.step.dependOn(&compress.step);
 
         release_step.dependOn(&remove_dir.step);

@@ -79,11 +79,12 @@ pub fn build(b: *std.Build) void {
                 .{ .name = "fangz", .module = fangz_mod },
                 .{ .name = "carnaval", .module = carnaval_mod },
                 .{ .name = "fugaz", .module = fugaz_mod },
+                .{ .name = "vereda", .module = vereda_mod },
             },
         }),
     });
 
-    fangz_build.injectMeta(b, exe, fangz_mod);
+    fangz_build.injectMetadata(b, exe, fangz_mod);
 
     b.installArtifact(exe);
 

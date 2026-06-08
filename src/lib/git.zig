@@ -4,7 +4,17 @@
 //! binary. No C library binding is used.
 
 const std = @import("std");
+const vereda = @import("vereda");
+const io_util = @import("io_util.zig");
 const Allocator = std.mem.Allocator;
+
+fn io() std.Io {
+    return io_util.defaultIo();
+}
+
+fn cwdOption(cwd: ?[]const u8) std.process.Child.Cwd {
+    return if (cwd) |c| .{ .path = c } else .inherit;
+}
 
 pub const GitError = error{
     GitNotFound,
@@ -138,20 +148,21 @@ pub fn resolveInstallTarget(allocator: Allocator, raw: []const u8) !InstallTarge
         return .{ .remote = try parseUrl(allocator, t) };
     }
 
-    const abs_path = std.fs.cwd().realpathAlloc(allocator, t) catch {
+    const abs_z = std.Io.Dir.cwd().realPathFileAlloc(io(), t, allocator) catch {
         return .{ .remote = try parseUrl(allocator, t) };
     };
+    const abs_path = abs_z[0..abs_z.len];
     errdefer allocator.free(abs_path);
 
     {
-        var dir = std.fs.openDirAbsolute(abs_path, .{}) catch {
+        var dir = std.Io.Dir.cwd().openDir(io(), abs_path, .{}) catch {
             allocator.free(abs_path);
             return .{ .remote = try parseUrl(allocator, t) };
         };
-        dir.close();
+        dir.close(io());
     }
 
-    return .{ .local = abs_path };
+    return .{ .local = try allocator.dupe(u8, abs_path) };
 }
 
 /// `git rev-parse HEAD` in `repo_path`, or the placeholder `"local"` when not a git checkout.
@@ -175,17 +186,17 @@ pub fn runInherit(allocator: Allocator, cwd: ?[]const u8, args: []const []const 
     try argv.append(allocator, "git");
     for (args) |arg| try argv.append(allocator, arg);
 
-    var child = std.process.Child.init(argv.items, allocator);
-    child.cwd = cwd;
-    child.stdin_behavior = .Ignore;
-    child.stdout_behavior = .Inherit;
-    child.stderr_behavior = .Inherit;
-
-    child.spawn() catch return GitError.CommandFailed;
-    const term = child.wait() catch return GitError.CommandFailed;
+    var child = std.process.spawn(io(), .{
+        .argv = argv.items,
+        .cwd = cwdOption(cwd),
+        .stdin = .ignore,
+        .stdout = .inherit,
+        .stderr = .inherit,
+    }) catch return GitError.CommandFailed;
+    const term = child.wait(io()) catch return GitError.CommandFailed;
 
     switch (term) {
-        .Exited => |code| if (code != 0) return GitError.CommandFailed,
+        .exited => |code| if (code != 0) return GitError.CommandFailed,
         else => return GitError.CommandFailed,
     }
 }
@@ -197,17 +208,17 @@ pub fn run(allocator: Allocator, cwd: ?[]const u8, args: []const []const u8) ![]
     try argv.append(allocator, "git");
     for (args) |arg| try argv.append(allocator, arg);
 
-    const result = std.process.Child.run(.{
-        .allocator = allocator,
+    const result = std.process.run(allocator, io(), .{
         .argv = argv.items,
-        .cwd = cwd,
-        .max_output_bytes = 4 * 1024 * 1024,
+        .cwd = cwdOption(cwd),
+        .stdout_limit = .limited(4 * 1024 * 1024),
+        .stderr_limit = .limited(4 * 1024 * 1024),
     }) catch return GitError.CommandFailed;
     defer allocator.free(result.stderr);
     defer allocator.free(result.stdout);
 
     switch (result.term) {
-        .Exited => |code| if (code != 0) return GitError.CommandFailed,
+        .exited => |code| if (code != 0) return GitError.CommandFailed,
         else => return GitError.CommandFailed,
     }
 
@@ -232,15 +243,15 @@ pub fn runCapture(allocator: Allocator, cwd: ?[]const u8, args: []const []const 
     try argv.append(allocator, "git");
     for (args) |arg| try argv.append(allocator, arg);
 
-    const result = std.process.Child.run(.{
-        .allocator = allocator,
+    const result = std.process.run(allocator, io(), .{
         .argv = argv.items,
-        .cwd = cwd,
-        .max_output_bytes = 4 * 1024 * 1024,
+        .cwd = cwdOption(cwd),
+        .stdout_limit = .limited(4 * 1024 * 1024),
+        .stderr_limit = .limited(4 * 1024 * 1024),
     }) catch return GitError.CommandFailed;
 
     const exit_code: u8 = switch (result.term) {
-        .Exited => |code| code,
+        .exited => |code| code,
         else => 127,
     };
 
@@ -257,7 +268,7 @@ pub fn runCapture(allocator: Allocator, cwd: ?[]const u8, args: []const []const 
 pub fn cloneBare(allocator: Allocator, url: []const u8, dest: []const u8, ref: ?[]const u8) !void {
     // Ensure parent directory exists
     const parent = std.fs.path.dirname(dest) orelse ".";
-    try std.fs.cwd().makePath(parent);
+    try vereda.fs.mkdirAll(parent);
 
     var args = try std.ArrayList([]const u8).initCapacity(allocator, 10);
     defer args.deinit(allocator);
@@ -431,18 +442,17 @@ pub fn worktreePrune(allocator: Allocator, bare_path: []const u8) void {
 
 /// Check whether a bare repo directory already exists.
 pub fn bareExists(path: []const u8) bool {
-    var dir = std.fs.cwd().openDir(path, .{}) catch return false;
-    dir.close();
-    return true;
+    return vereda.fs.isDir(path);
 }
 
 /// Detect the binary name from a worktree.
 /// Looks for build.zig and, if found, returns true + the exe name from the
 /// worktree directory basename.
 pub fn hasBuildZig(worktree_path: []const u8) bool {
-    var dir = std.fs.cwd().openDir(worktree_path, .{}) catch return false;
-    defer dir.close();
-    const file = dir.openFile("build.zig", .{}) catch return false;
-    file.close();
+    const io_handle = io();
+    var dir = std.Io.Dir.cwd().openDir(io_handle, worktree_path, .{}) catch return false;
+    defer dir.close(io_handle);
+    const file = dir.openFile(io_handle, "build.zig", .{}) catch return false;
+    file.close(io_handle);
     return true;
 }

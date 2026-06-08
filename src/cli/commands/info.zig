@@ -15,6 +15,10 @@ const database = zigit.database;
 const fugaz = @import("fugaz");
 const carnaval = @import("carnaval");
 
+fn io() std.Io {
+    return std.Io.Threaded.global_single_threaded.io();
+}
+
 pub fn setup(parent: *Command) !void {
     const cmd = try parent.addSubcommand(.{
         .name = "info",
@@ -81,10 +85,8 @@ fn looksLikeLocalPath(target: []const u8) bool {
     if (std.mem.indexOfScalar(u8, target, '\\') != null) return true;
 
     // Zig 0.15 on Windows can report `error.IsDir` for directories via statFile.
-    _ = std.fs.cwd().statFile(target) catch |err| switch (err) {
-        error.IsDir => return true,
-        else => return false,
-    };
+    const vereda = @import("vereda");
+    _ = vereda.fs.stat(target) catch return false;
     return true;
 }
 
@@ -193,12 +195,12 @@ fn infoFromUrl(allocator: std.mem.Allocator, target: []const u8, list_branches: 
     defer parsed.deinit(allocator);
 
     var buf: [256]u8 = undefined;
-    var w = std.fs.File.stdout().writer(&buf);
+    var w = std.Io.File.stdout().writer(io(), &buf);
     try w.interface.print("Fetching info for {s}/{s}/{s}...\n", .{ parsed.host, parsed.owner, parsed.repo });
     try w.interface.flush();
 
-    var tmp = try fugaz.tempDir(allocator);
-    defer tmp.deinit();
+    var tmp = try fugaz.tempDir(io(), allocator);
+    defer tmp.deinit(io());
     const tmp_path = tmp.path();
 
     git.cloneBare(allocator, canonical_url, tmp_path, null) catch |err| {
@@ -240,11 +242,12 @@ fn infoFromUrl(allocator: std.mem.Allocator, target: []const u8, list_branches: 
 }
 
 fn infoFromLocalPath(allocator: std.mem.Allocator, target: []const u8, list_branches: bool, list_tags: bool) !void {
-    const repo_path = std.fs.cwd().realpathAlloc(allocator, target) catch {
+    const repo_z = std.Io.Dir.cwd().realPathFileAlloc(io(), target, allocator) catch {
         try printErr("local path does not exist");
         std.process.exit(1);
     };
-    defer allocator.free(repo_path);
+    defer allocator.free(repo_z);
+    const repo_path = repo_z[0..repo_z.len];
 
     const is_git = git.run(allocator, null, &.{ "-C", repo_path, "rev-parse", "--is-inside-work-tree" }) catch null;
     if (is_git) |out| {
@@ -680,11 +683,11 @@ fn parseManifestDependencies(allocator: std.mem.Allocator, src: []const u8, subm
         while (key_end < deps_obj.len and isIdentChar(deps_obj[key_end])) : (key_end += 1) {}
         if (key_end == key_start) continue;
 
-        const after_key = std.mem.trimLeft(u8, deps_obj[key_end..], " \r\n\t");
+        const after_key = std.mem.trimStart(u8, deps_obj[key_end..], " \r\n\t");
         if (after_key.len == 0 or after_key[0] != '=') continue;
 
         const eq_idx = std.mem.indexOfScalarPos(u8, deps_obj, key_end, '=') orelse continue;
-        const rhs = std.mem.trimLeft(u8, deps_obj[eq_idx + 1 ..], " \r\n\t");
+        const rhs = std.mem.trimStart(u8, deps_obj[eq_idx + 1 ..], " \r\n\t");
         if (!std.mem.startsWith(u8, rhs, ".{")) continue;
 
         const rhs_start = eq_idx + 1 + (deps_obj[eq_idx + 1 ..].len - rhs.len) + 1;
@@ -818,7 +821,7 @@ fn parseValueTokenAfterField(allocator: std.mem.Allocator, src: []const u8, fiel
     const value = extractFieldValueToken(src, field_name) orelse return null;
     var token = std.mem.trim(u8, value, " \r\n\t");
     if (token.len == 0) return null;
-    if (token[token.len - 1] == ',') token = std.mem.trimRight(u8, token, ",");
+    if (token[token.len - 1] == ',') token = std.mem.trimEnd(u8, token, ",");
     return try allocator.dupe(u8, token);
 }
 
@@ -856,7 +859,7 @@ fn extractFieldValueToken(src: []const u8, field_name: []const u8) ?[]const u8 {
             else => {},
         }
     }
-    return std.mem.trimRight(u8, src[i..end], " \r\n\t,");
+    return std.mem.trimEnd(u8, src[i..end], " \r\n\t,");
 }
 
 const Span = struct { start: usize, end: usize };
@@ -944,7 +947,7 @@ fn readGitFileAtCommit(allocator: std.mem.Allocator, bare_path: []const u8, comm
     defer result.deinit(allocator);
 
     if (result.exit_code != 0) return null;
-    return try allocator.dupe(u8, std.mem.trimRight(u8, result.stdout, "\r\n"));
+    return try allocator.dupe(u8, std.mem.trimEnd(u8, result.stdout, "\r\n"));
 }
 
 const ConstStringBinding = struct {
@@ -1018,16 +1021,16 @@ fn resolveNameToken(allocator: std.mem.Allocator, token_opt: ?[]u8, bindings: []
 }
 
 fn readLocalZigVersion(allocator: std.mem.Allocator) !?[]u8 {
-    const result = std.process.Child.run(.{
-        .allocator = allocator,
+    const result = std.process.run(allocator, io(), .{
         .argv = &.{ "zig", "version" },
-        .max_output_bytes = 1024,
+        .stdout_limit = .limited(1024),
+        .stderr_limit = .limited(1024),
     }) catch return null;
     defer allocator.free(result.stderr);
     defer allocator.free(result.stdout);
 
     const exit_code_ok = switch (result.term) {
-        .Exited => |code| code == 0,
+        .exited => |code| code == 0,
         else => false,
     };
     if (!exit_code_ok) return null;
@@ -1099,7 +1102,7 @@ fn printHeaderStyled(allocator: std.mem.Allocator, w: anytype, text: []const u8)
 
 fn printInfo(allocator: std.mem.Allocator, info: InfoDisplay) !void {
     var buf: [16384]u8 = undefined;
-    var w = std.fs.File.stdout().writer(&buf);
+    var w = std.Io.File.stdout().writer(io(), &buf);
 
     try printHeaderStyled(allocator, &w, "Repository");
     try w.interface.print("Name:            {s}\n", .{info.name});
@@ -1234,7 +1237,7 @@ fn printInfo(allocator: std.mem.Allocator, info: InfoDisplay) !void {
 
 fn printErr(msg: []const u8) !void {
     var buf: [512]u8 = undefined;
-    var w = std.fs.File.stderr().writer(&buf);
+    var w = std.Io.File.stderr().writer(io(), &buf);
     try w.interface.print("error: {s}\n", .{msg});
     try w.interface.flush();
 }

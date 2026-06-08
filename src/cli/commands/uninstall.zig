@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const fangz = @import("fangz");
+const vereda = @import("vereda");
 const zigit = @import("zigit");
 
 const Command = fangz.Command;
@@ -61,15 +62,13 @@ fn run(ctx: *ParseContext) anyerror!void {
     defer pkg.deinit(allocator);
 
     if (!yes) {
-        const stdout = std.fs.File.stdout();
         var buf: [256]u8 = undefined;
-        var w = stdout.writer(&buf);
+        var w = std.Io.File.stdout().writer(ctx.io, &buf);
         try w.interface.print("Uninstall '{s}' ({s})? [y/N] ", .{ pkg.alias, pkg.binary_path });
         try w.interface.flush();
 
         var stdin_buf: [8]u8 = undefined;
-        const stdin = std.fs.File.stdin();
-        const n = stdin.read(&stdin_buf) catch 0;
+        const n = std.Io.File.stdin().readStreaming(ctx.io, &.{&stdin_buf}) catch 0;
         const answer = std.mem.trim(u8, stdin_buf[0..n], " \r\n\t");
         if (!std.mem.eql(u8, answer, "y") and !std.mem.eql(u8, answer, "Y")) {
             return;
@@ -77,7 +76,7 @@ fn run(ctx: *ParseContext) anyerror!void {
     }
 
     // Remove binary
-    std.fs.cwd().deleteFile(pkg.binary_path) catch |err| {
+    vereda.fs.remove(pkg.binary_path) catch |err| {
         if (err != error.FileNotFound) {
             const msg = try std.fmt.allocPrint(allocator, "could not remove binary: {}", .{err});
             defer allocator.free(msg);
@@ -88,20 +87,21 @@ fn run(ctx: *ParseContext) anyerror!void {
     if (purge) {
         const bare_path = try paths.bareRepoPath(allocator, pkg.host, pkg.owner, pkg.repo);
         defer allocator.free(bare_path);
-        std.fs.cwd().deleteTree(bare_path) catch {};
+        vereda.fs.removeAll(allocator, bare_path) catch {};
     }
 
     try db.deletePackage(alias);
 
     var buf: [256]u8 = undefined;
-    var w = std.fs.File.stdout().writer(&buf);
+    var w = std.Io.File.stdout().writer(ctx.io, &buf);
     try w.interface.print("Uninstalled '{s}'\n", .{alias});
     try w.interface.flush();
 }
 
 fn printErr(msg: []const u8) !void {
+    const io = std.Io.Threaded.global_single_threaded.io();
     var buf: [512]u8 = undefined;
-    var w = std.fs.File.stderr().writer(&buf);
+    var w = std.Io.File.stderr().writer(io, &buf);
     try w.interface.print("error: {s}\n", .{msg});
     try w.interface.flush();
 }

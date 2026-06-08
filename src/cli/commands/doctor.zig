@@ -26,7 +26,7 @@ fn run(ctx: *ParseContext) anyerror!void {
     defer allocator.free(bin_dir);
 
     var buf: [4096]u8 = undefined;
-    var w = std.fs.File.stdout().writer(&buf);
+    var w = std.Io.File.stdout().writer(ctx.io, &buf);
 
     try w.interface.print("\n", .{});
     try w.interface.print("  Zigit doctor\n", .{});
@@ -36,9 +36,9 @@ fn run(ctx: *ParseContext) anyerror!void {
     try w.interface.print("  Install directory\n", .{});
     try w.interface.print("    {s}\n", .{bin_dir});
 
-    var dir = std.fs.cwd().openDir(bin_dir, .{}) catch null;
+    var dir = std.Io.Dir.cwd().openDir(ctx.io, bin_dir, .{}) catch null;
     const dir_ok = dir != null;
-    if (dir) |*d| d.close();
+    if (dir) |*d| d.close(ctx.io);
 
     if (dir_ok) {
         try w.interface.print("    ok    path exists\n", .{});
@@ -48,7 +48,8 @@ fn run(ctx: *ParseContext) anyerror!void {
 
     // PATH
     try w.interface.print("\n  PATH\n", .{});
-    var path_env = try std.process.getEnvMap(allocator);
+    const environ: std.process.Environ = .{ .block = if (@import("builtin").os.tag == .windows) .global else .empty };
+    var path_env = try std.process.Environ.createMap(environ, allocator);
     defer path_env.deinit();
 
     const path_var = path_env.get("PATH");
@@ -88,10 +89,10 @@ fn run(ctx: *ParseContext) anyerror!void {
 
     // zigit on PATH
     try w.interface.print("\n  Shell\n", .{});
-    const is_available = std.process.Child.run(.{
-        .allocator = allocator,
+    const is_available = std.process.run(allocator, ctx.io, .{
         .argv = &.{ "zigit", "--version" },
-        .max_output_bytes = 256,
+        .stdout_limit = .limited(256),
+        .stderr_limit = .limited(256),
     }) catch {
         try w.interface.print("    warn  `zigit` is not reachable from this shell (PATH or new terminal needed)\n", .{});
         try w.interface.print("\n", .{});
@@ -104,7 +105,7 @@ fn run(ctx: *ParseContext) anyerror!void {
         allocator.free(is_available.stderr);
     }
 
-    if (is_available.term == .Exited and is_available.term.Exited == 0) {
+    if (is_available.term == .exited and is_available.term.exited == 0) {
         const ver = std.mem.trim(u8, is_available.stdout, " \t\r\n");
         if (ver.len > 0) {
             try w.interface.print("    ok    zigit responds: {s}\n", .{ver});

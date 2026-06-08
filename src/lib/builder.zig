@@ -4,8 +4,18 @@
 
 const std = @import("std");
 const builtin = @import("builtin");
+const vereda = @import("vereda");
 const Allocator = std.mem.Allocator;
 const fugaz = @import("fugaz");
+const io_util = @import("io_util.zig");
+
+const windows_kernel32 = struct {
+    extern "kernel32" fn MoveFileExW(
+        lpExistingFileName: [*:0]const u16,
+        lpNewFileName: ?[*:0]const u16,
+        dwFlags: std.os.windows.DWORD,
+    ) callconv(.winapi) std.os.windows.BOOL;
+};
 
 /// Rename `old_path` to `new_path`, replacing the destination if it exists.
 ///
@@ -23,8 +33,9 @@ fn renameFile(allocator: Allocator, old_path: []const u8, new_path: []const u8) 
         const new_w = try std.unicode.utf8ToUtf16LeAllocZ(allocator, new_path);
         defer allocator.free(new_w);
         const MOVEFILE_REPLACE_EXISTING: windows.DWORD = 0x00000001;
-        if (windows.kernel32.MoveFileExW(old_w.ptr, new_w.ptr, MOVEFILE_REPLACE_EXISTING) == 0) {
-            return switch (windows.kernel32.GetLastError()) {
+        const ok = windows_kernel32.MoveFileExW(old_w.ptr, new_w.ptr, MOVEFILE_REPLACE_EXISTING);
+        if (!ok.toBool()) {
+            return switch (windows.GetLastError()) {
                 .ACCESS_DENIED => error.AccessDenied,
                 .FILE_NOT_FOUND => error.FileNotFound,
                 .SHARING_VIOLATION => error.FileBusy,
@@ -33,7 +44,7 @@ fn renameFile(allocator: Allocator, old_path: []const u8, new_path: []const u8) 
         }
         return;
     }
-    return std.fs.cwd().rename(old_path, new_path);
+    return vereda.fs.move(allocator, old_path, new_path);
 }
 
 pub const OptimizeMode = enum {
@@ -78,32 +89,33 @@ pub fn buildAndInstall(
     build_cache_dir: []const u8,
     dest_dir: []const u8,
 ) ![]u8 {
+    const io = io_util.defaultIo();
     const optimize_flag = try std.fmt.allocPrint(allocator, "-Doptimize={s}", .{optimize.asString()});
     defer allocator.free(optimize_flag);
 
     // Install into a temp prefix instead of zig-out. Building the same repo as the running
     // zigit process would otherwise try to overwrite zig-out/bin/zigit.exe on Windows
     // (and some Unix setups) while the file is still mapped/locked.
-    var prefix_tmp = try fugaz.tempDir(allocator);
-    defer prefix_tmp.deinit();
+    var prefix_tmp = try fugaz.tempDir(io, allocator);
+    defer prefix_tmp.deinit(io);
     const prefix_path = prefix_tmp.path();
 
-    var env = try std.process.getEnvMap(allocator);
-    defer env.deinit();
-    try env.put("ZIG_GLOBAL_CACHE_DIR", build_cache_dir);
+    var env_map = std.process.Environ.Map.init(allocator);
+    defer env_map.deinit();
+    try env_map.put("ZIG_GLOBAL_CACHE_DIR", build_cache_dir);
 
-    var child = std.process.Child.init(&.{ "zig", "build", optimize_flag, "--prefix", prefix_path }, allocator);
-    child.cwd = worktree_path;
-    child.env_map = &env;
-    child.stdin_behavior = .Ignore;
-    child.stdout_behavior = .Inherit;
-    child.stderr_behavior = .Inherit;
-
-    child.spawn() catch return error.BuildFailed;
-    const term = child.wait() catch return error.BuildFailed;
+    var child = try std.process.spawn(io, .{
+        .argv = &.{ "zig", "build", optimize_flag, "--prefix", prefix_path },
+        .cwd = .{ .path = worktree_path },
+        .environ_map = &env_map,
+        .stdin = .ignore,
+        .stdout = .inherit,
+        .stderr = .inherit,
+    });
+    const term = child.wait(io) catch return error.BuildFailed;
 
     switch (term) {
-        .Exited => |code| {
+        .exited => |code| {
             if (code != 0) {
                 std.log.err("zig build failed with exit code {d}", .{code});
                 return error.BuildFailed;
@@ -124,7 +136,7 @@ pub fn buildAndInstall(
     defer allocator.free(src_path);
 
     // Ensure destination directory exists
-    try std.fs.cwd().makePath(dest_dir);
+    try vereda.fs.mkdirAll(dest_dir);
 
     const dest_file = try std.fmt.allocPrint(allocator, "{s}{s}", .{ binary_name, exe_ext });
     defer allocator.free(dest_file);
@@ -136,10 +148,7 @@ pub fn buildAndInstall(
     const stage_path = try std.fmt.allocPrint(allocator, "{s}.new", .{dest_path});
     defer allocator.free(stage_path);
 
-    const file_exists = blk: {
-        std.fs.cwd().access(dest_path, .{}) catch break :blk false;
-        break :blk true;
-    };
+    const file_exists = vereda.fs.exists(dest_path);
 
     // Clean up any leftovers from a previous self-update attempt before
     // touching the destination. On Windows you cannot delete or write over a
@@ -149,12 +158,12 @@ pub fn buildAndInstall(
     //   2. Rename <dest>  → <dest>.old     (NTFS: rename of running exe is ok)
     //   3. Rename <dest>.new → <dest>      (fast, <dest> is now free)
     //   4. Delete <dest>.old               (may fail if still in use — ignored)
-    std.fs.cwd().deleteFile(old_path) catch {};
-    std.fs.cwd().deleteFile(stage_path) catch {};
+    vereda.fs.remove(old_path) catch {};
+    vereda.fs.remove(stage_path) catch {};
 
     // Step 1: stage the new binary
-    try std.fs.cwd().copyFile(src_path, std.fs.cwd(), stage_path, .{});
-    errdefer std.fs.cwd().deleteFile(stage_path) catch {};
+    try vereda.fs.copyFile(src_path, stage_path);
+    errdefer vereda.fs.remove(stage_path) catch {};
 
     // Step 2: move the current binary aside
     if (file_exists) {
@@ -168,16 +177,17 @@ pub fn buildAndInstall(
     };
 
     // Step 4: remove the old binary; silently ignored when still in use
-    std.fs.cwd().deleteFile(old_path) catch {};
+    vereda.fs.remove(old_path) catch {};
 
     return dest_path;
 }
 
 /// Returns true if the directory contains a build.zig file.
 pub fn hasBuildZig(worktree_path: []const u8) bool {
-    var dir = std.fs.cwd().openDir(worktree_path, .{}) catch return false;
-    defer dir.close();
-    const f = dir.openFile("build.zig", .{}) catch return false;
-    f.close();
+    const io = io_util.defaultIo();
+    var dir = std.Io.Dir.cwd().openDir(io, worktree_path, .{}) catch return false;
+    defer dir.close(io);
+    const f = dir.openFile(io, "build.zig", .{}) catch return false;
+    f.close(io);
     return true;
 }

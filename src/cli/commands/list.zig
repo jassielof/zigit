@@ -54,12 +54,12 @@ fn run(ctx: *ParseContext) anyerror!void {
     if (packages.len == 0) {
         if (json_output) {
             var buf: [8]u8 = undefined;
-            var w = std.fs.File.stdout().writer(&buf);
+            var w = std.Io.File.stdout().writer(ctx.io, &buf);
             try w.interface.print("[]\n", .{});
             try w.interface.flush();
         } else {
             var buf: [128]u8 = undefined;
-            var w = std.fs.File.stdout().writer(&buf);
+            var w = std.Io.File.stdout().writer(ctx.io, &buf);
             try w.interface.print("No tools installed. Use `zigit install <url>` to get started.\n", .{});
             try w.interface.flush();
         }
@@ -88,21 +88,22 @@ fn run(ctx: *ParseContext) anyerror!void {
     }
 
     if (json_output) {
-        try printJson(allocator, packages, is_outdated);
+        try printJson(ctx.io, allocator, packages, is_outdated);
     } else {
-        try printTable(allocator, packages, is_outdated, outdated_check);
+        try printTable(ctx.io, allocator, packages, is_outdated, outdated_check);
     }
 }
 
 fn printTable(
+    io: std.Io,
     allocator: std.mem.Allocator,
     packages: []const database.Package,
     is_outdated: []const bool,
     show_outdated_col: bool,
 ) !void {
-    const stdout = std.fs.File.stdout();
+    const stdout = std.Io.File.stdout();
     var buf: [8192]u8 = undefined;
-    var w = stdout.writer(&buf);
+    var w = stdout.writer(io, &buf);
 
     const cols: usize = if (show_outdated_col) 5 else 4;
     const headers5 = [_][]const u8{ "ALIAS", "BRANCH/TAG", "COMMIT", "INSTALLED", "STATUS" };
@@ -136,11 +137,11 @@ fn printTable(
     try w.interface.flush();
 }
 
-fn printJson(allocator: std.mem.Allocator, packages: []const database.Package, is_outdated: []const bool) !void {
+fn printJson(io: std.Io, allocator: std.mem.Allocator, packages: []const database.Package, is_outdated: []const bool) !void {
     _ = allocator;
-    const stdout = std.fs.File.stdout();
+    const stdout = std.Io.File.stdout();
     var buf: [8192]u8 = undefined;
-    var w = stdout.writer(&buf);
+    var w = stdout.writer(io, &buf);
 
     try w.interface.print("[\n", .{});
     for (packages, 0..) |pkg, i| {
