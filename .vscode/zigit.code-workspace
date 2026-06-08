@@ -1,0 +1,33 @@
+{
+  "folders": [
+    {
+      "name": "Zigit",
+      "path": "..",
+    },
+    {
+      "name": "SQLite",
+      "path": "../modules/sqlite",
+    },
+    {
+      "name": "Vereda",
+      "path": "../modules/vereda",
+    },
+    {
+      "name": "Fangz",
+      "path": "../modules/fangz",
+    },
+    {
+      "name": "Fugaz",
+      "path": "../modules/fugaz",
+    },
+    {
+      "name": "Carnaval",
+      "path": "../modules/carnaval",
+    },
+  ],
+  "settings": {
+    "git.repositoryScanIgnoredFolders": ["references"],
+    "git.detectSubmodules": false,
+    "git.scanRepositories": ["modules"],
+  },
+}
